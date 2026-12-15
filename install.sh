@@ -35,7 +35,7 @@ main() {
     say "ShapeShift is already in $DEST. Rebuilding it; your tools stay as they are."
   else
     [[ -e "$DEST" ]] && fail "$DEST already exists and is not ShapeShift. Move it away, or set SHAPESHIFT_DIR to another folder."
-    say "Downloading ShapeShift into $DEST…"
+    say "Downloading ShapeShift into ${DEST}…"
     mkdir -p "$(dirname "$DEST")"
     git clone --quiet --depth 1 "${SHAPESHIFT_GIT_URL:-https://github.com/$REPO.git}" "$DEST"
   fi
