@@ -1,0 +1,5 @@
+build/
+.history/
+.restore-*
+.DS_Store
+.app-folder
