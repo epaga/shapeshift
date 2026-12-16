@@ -35,7 +35,7 @@ nonisolated enum Compiler {
 
     private static let toolchain = Task {
         async let swiftc = Shell.exec("/usr/bin/xcrun", ["-f", "swiftc"])
-        async let sdk = Shell.exec("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-path"])
+        async let sdk = Shell.exec("/bin/bash", [home.path + "/scripts/sdk.sh"])
         let (compiler, path) = await (swiftc, sdk)
         return (swiftc: compiler.text, sdk: path.text, ok: compiler.ok && path.ok)
     }
@@ -82,6 +82,7 @@ nonisolated enum Compiler {
 
             let (swiftc, sdk, ok) = await toolchain.value
             guard ok else {
+                if files.isExecutableFile(atPath: swiftc) { return .failure(CompileFailure(message: sdk)) }
                 return .failure(CompileFailure(message: "Apple's Command Line Tools are not installed, so tools cannot be compiled. Run `xcode-select --install` in Terminal, then relaunch ShapeShift."))
             }
             let output = work.appending(path: "\(module).dylib")

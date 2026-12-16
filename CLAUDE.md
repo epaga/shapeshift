@@ -16,7 +16,7 @@ Native SwiftUI macOS app that hosts small tools. Tools are single Swift files co
   - `History.swift`: earlier versions in `.history/`
   - `ConnectScreen.swift`: Settings, where you connect an AI
   - `RootView.swift`, `ToolScreen.swift`, `ForgeScreen.swift`, `ShapeShiftApp.swift`: interface, menus, global shortcut
-- `./build.sh` builds with plain swiftc (only the Command Line Tools, no Xcode) and relaunches. The app goes to the folder in `.app-folder`, else `build/`. `--no-launch` only builds. New files in `Sources/` are picked up automatically.
+- `./build.sh` builds with plain swiftc (Command Line Tools, no Xcode; `scripts/sdk.sh` picks the SDK) and relaunches. The app goes to the folder in `.app-folder`, else `build/`. `--no-launch` only builds. New files in `Sources/` are picked up automatically.
 
 Conventions: Swift 5 mode. The app and tools are main-actor by default; ShapeShiftKit is not. Nothing may block the main thread. Do not use packages.
 - `install.sh`: the one-line installer from the README.

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds ShapeShift.app and (re)launches it. --no-launch only builds.
-# Needs only Apple's Command Line Tools (xcode-select --install), not Xcode.
+# Needs Apple's Command Line Tools (xcode-select --install); Xcode only if they lack a usable SDK, see scripts/sdk.sh.
 # The running app is replaced only after everything has compiled.
 #
 # Where the app goes: the folder named in .app-folder (the installer puts ~/Applications there), else build/.
@@ -15,7 +15,7 @@ APP_DIR=$(cat .app-folder 2>/dev/null || echo build)
 APP_DIR=${APP_DIR/#\~/$HOME}
 ARCH=$(uname -m)
 TARGET=$ARCH-apple-macosx26.0
-SDK=${SHAPESHIFT_SDK:-$(xcrun --sdk macosx --show-sdk-path)}
+SDK=${SHAPESHIFT_SDK:-$(scripts/sdk.sh)}
 SWIFTC=$(xcrun -f swiftc)
 OBJ=build/obj
 STAGE=build/stage/ShapeShift.app

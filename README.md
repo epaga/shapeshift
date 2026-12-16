@@ -18,7 +18,7 @@ Each tool is a real, native Mac app screen, not a web page. ShapeShift writes it
 
 ## Install
 
-You need a Mac with **macOS 26 (Tahoe) or later**. You do **not** need Xcode or any programming experience.
+You need a Mac with **macOS 26 (Tahoe) or later**. You do **not** need any programming experience, and usually not Xcode either (the installer tells you if you do).
 
 1. Open **Terminal**: press ⌘Space, type `Terminal`, and press Return.
 2. Copy this line, paste it into Terminal, and press Return:
@@ -128,6 +128,8 @@ Apps you set up from Settings (Claude Code, Codex, Gemini CLI) stay installed; t
 
 **“Command Line Tools are missing”**: run `xcode-select --install` in Terminal, finish Apple's installer, then reopen ShapeShift.
 
+**“Command Line Tools for macOS 27 lack a part”** or **“plugin for module 'SwiftUIMacros' not found”**: first update with `git -C ~/ShapeShift/Source pull` and run the install line again. If the message stays, install Xcode from the App Store, open it once, run `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`, then run the install line again.
+
 **The AI says it is not signed in**: open Settings (⌘,) and click **Sign In Again** on that row.
 
 **“did not accept the API key”**: the key was mistyped or revoked. Click **Remove Key**, then paste a new one.
@@ -148,7 +150,7 @@ ShapeShift is under 3,000 lines of Swift with no dependencies, no Xcode project 
 git clone https://github.com/epaga/shapeshift.git && cd shapeshift && ./build.sh
 ```
 
-`./build.sh` builds `build/ShapeShift.app` in a few seconds and launches it (`--no-launch` only builds). It needs only the Command Line Tools. It uses the same tools folder as an installed copy; to keep a development build apart, run `SHAPESHIFT_TOOLS=~/ShapeShift-dev/Tools SHAPESHIFT_BUNDLE_ID=com.epaga.shapeshift.dev ./build.sh`.
+`./build.sh` builds `build/ShapeShift.app` in a few seconds and launches it (`--no-launch` only builds). It needs only the Command Line Tools, as long as they include a macOS 26 SDK (see `scripts/sdk.sh`); otherwise Xcode. It uses the same tools folder as an installed copy; to keep a development build apart, run `SHAPESHIFT_TOOLS=~/ShapeShift-dev/Tools SHAPESHIFT_BUNDLE_ID=com.epaga.shapeshift.dev ./build.sh`.
 
 **How it works.** A tool is one Swift file in your tools folder (`~/ShapeShift/Tools`, outside the repository): a SwiftUI view conforming to `Tool`. When a file changes, ShapeShift compiles it with `swiftc` into a small library, under a module name unique to that version, and loads it with `dlopen` into the running app. Builds are cached by content, so switching back to an old version is instant. Each tool's live view stays in memory, so moving between tools keeps their state. Tools import `ShapeShiftKit`, a shared library that is shipped with a module interface so tools still compile after a Swift update.
 
