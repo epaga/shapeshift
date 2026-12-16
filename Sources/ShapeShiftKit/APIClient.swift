@@ -74,11 +74,12 @@ public enum AIKeys {
 }
 
 /// Streams a reply from the Anthropic Messages API or any OpenAI-compatible chat API.
+/// With web access, OpenAI and OpenRouter need the Responses API, and Google its own API.
 enum APIClient {
     private struct HTTPFailure: Error { let status: Int; let message: String }
 
     static func complete(
-        _ prompt: String, system: String?, engine: AIEngine, onText: (@MainActor @Sendable (String) -> Void)?
+        _ payload: AIPayload, web: Bool, system: String?, engine: AIEngine, onText: (@MainActor @Sendable (String) -> Void)?
     ) async throws -> String {
         let model = AIKeys.model(for: engine)
         guard !model.isEmpty else {
@@ -86,10 +87,10 @@ enum APIClient {
         }
         do {
             do {
-                return try await send(prompt, system: system, engine: engine, model: model, extras: true, onText: onText)
+                return try await send(payload, web: web, system: system, engine: engine, model: model, extras: true, onText: onText)
             } catch let failure as HTTPFailure where failure.status == 400 && hasExtras(engine, model) {
                 // An older model may not know the optional settings. Ask once more without them.
-                return try await send(prompt, system: system, engine: engine, model: model, extras: false, onText: onText)
+                return try await send(payload, web: web, system: system, engine: engine, model: model, extras: false, onText: onText)
             }
         } catch let failure as HTTPFailure {
             throw AIError(message: explain(failure, engine: engine, model: model))
@@ -156,35 +157,32 @@ enum APIClient {
     }
 
     private static func send(
-        _ prompt: String, system: String?, engine: AIEngine, model: String, extras: Bool,
+        _ payload: AIPayload, web: Bool, system: String?, engine: AIEngine, model: String, extras: Bool,
         onText: (@MainActor @Sendable (String) -> Void)?
     ) async throws -> String {
-        let anthropic = engine == .anthropic
-        var request = URLRequest(url: URL(string: AIKeys.baseURL(for: engine) + (anthropic ? "/messages" : "/chat/completions"))!)
+        let text = engine == .anthropic
+            ? try await sendAnthropic(payload, web: web, system: system, model: model, extras: extras, onText: onText)
+            : try await sendOther(payload, web: web, system: system, engine: engine, model: model, onText: onText)
+        try Task.checkCancellation()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw AIError(message: "\(engine.title) returned nothing.")
+        }
+        return text
+    }
+
+    /// Posts `body` and hands over each event of the streamed answer.
+    private static func stream(
+        _ url: String, _ body: [String: Any], engine: AIEngine, headers: [String: String] = [:],
+        onEvent: ([String: Any]) async throws -> Void
+    ) async throws {
+        var request = URLRequest(url: URL(string: url)!)
         request.httpMethod = "POST"
         request.timeoutInterval = 300
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         authorize(&request, engine: engine)
-
-        var body: [String: Any] = ["model": model, "stream": true]
-        if anthropic {
-            body["max_tokens"] = 64000
-            body["messages"] = [["role": "user", "content": prompt]]
-            if let system { body["system"] = system }
-            if extras {
-                // Low effort keeps replies fast; tools are small. On a policy decline, another model takes over.
-                body["output_config"] = ["effort": "low"]
-                if ["claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1"].contains(model) {
-                    body["fallbacks"] = "default"
-                    request.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
-                }
-            }
-        } else {
-            var messages: [[String: String]] = []
-            if let system { messages.append(["role": "system", "content": system]) }
-            messages.append(["role": "user", "content": prompt])
-            body["messages"] = messages
-        }
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        // Google's own API takes a bearer value for a sign-in token, not for a key.
+        if headers["x-goog-api-key"] != nil { request.setValue(nil, forHTTPHeaderField: "Authorization") }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
@@ -194,36 +192,160 @@ enum APIClient {
             for try await byte in bytes { data.append(byte); if data.count > 20_000 { break } }
             throw HTTPFailure(status: status, message: errorMessage(in: data))
         }
-
-        var text = ""
         for try await line in bytes.lines {
             guard line.hasPrefix("data:") else { continue }
             let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
             if payload == "[DONE]" { break }
             guard let json = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else { continue }
-            if let error = json["error"] as? [String: Any] {
+            let failed = (json["response"] as? [String: Any])?["error"] as? [String: Any]
+            if let error = json["error"] as? [String: Any] ?? failed {
                 throw AIError(message: "\(engine.title): \(error["message"] as? String ?? "the reply stopped with an error.")")
             }
-            var piece: String?
-            if anthropic {
-                if let delta = json["delta"] as? [String: Any] {
-                    if delta["type"] as? String == "text_delta" { piece = delta["text"] as? String }
-                    if delta["stop_reason"] as? String == "refusal" {
-                        throw AIError(message: "\(engine.title) declined this request. Try rewording it.")
-                    }
-                }
-            } else if let choices = json["choices"] as? [[String: Any]],
-                      let delta = choices.first?["delta"] as? [String: Any] {
-                piece = delta["content"] as? String
-            }
-            if let piece, !piece.isEmpty {
-                text += piece
-                await onText?(piece)
+            try await onEvent(json)
+        }
+    }
+
+    private static func sendAnthropic(
+        _ payload: AIPayload, web: Bool, system: String?, model: String, extras: Bool,
+        onText: (@MainActor @Sendable (String) -> Void)?
+    ) async throws -> String {
+        let engine = AIEngine.anthropic
+        var headers: [String: String] = [:]
+        var body: [String: Any] = ["model": model, "stream": true, "max_tokens": 64000]
+        if let system { body["system"] = system }
+        if extras {
+            // Low effort keeps replies fast; tools are small. On a policy decline, another model takes over.
+            body["output_config"] = ["effort": "low"]
+            if ["claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1"].contains(model) {
+                body["fallbacks"] = "default"
+                headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
             }
         }
-        try Task.checkCancellation()
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AIError(message: "\(engine.title) returned nothing.")
+        if web {
+            // Models before Claude 4.6 only know the first versions of these tools.
+            body["tools"] = [["type": extras ? "web_search_20260318" : "web_search_20250305", "name": "web_search", "max_uses": 8],
+                             ["type": extras ? "web_fetch_20260318" : "web_fetch_20250910", "name": "web_fetch", "max_uses": 8]]
+        }
+        var messages: [[String: Any]] = [["role": "user", "content": payload.anthropicContent]]
+        var text = ""
+
+        // A long search pauses the turn. Sending the answer so far back lets it go on.
+        for _ in 0..<6 {
+            body["messages"] = messages
+            var blocks: [Int: [String: Any]] = [:]
+            var inputs: [Int: String] = [:]
+            var stop: String?
+            try await stream(AIKeys.baseURL(for: engine) + "/messages", body, engine: engine, headers: headers) { json in
+                let delta = json["delta"] as? [String: Any]
+                let index = json["index"] as? Int ?? 0
+                func append(_ piece: String, to key: String) {
+                    var block = blocks[index] ?? [:]
+                    block[key] = (block[key] as? String ?? "") + piece
+                    blocks[index] = block
+                }
+                switch json["type"] as? String {
+                case "message_start":
+                    if let container = (json["message"] as? [String: Any])?["container"] as? [String: Any] { body["container"] = container["id"] }
+                case "content_block_start":
+                    let block = json["content_block"] as? [String: Any] ?? [:]
+                    blocks[index] = block
+                    if block["type"] as? String == "server_tool_use" {
+                        text = ""  // what came before was only a note about looking something up
+                        await onText?("\n› \(block["name"] as? String ?? "web")\n")
+                    }
+                case "content_block_delta":
+                    switch delta?["type"] as? String {
+                    case "text_delta":
+                        let piece = delta?["text"] as? String ?? ""
+                        text += piece
+                        append(piece, to: "text")
+                        if !piece.isEmpty { await onText?(piece) }
+                    case "thinking_delta": append(delta?["thinking"] as? String ?? "", to: "thinking")
+                    case "signature_delta": blocks[index]?["signature"] = delta?["signature"]
+                    case "input_json_delta": inputs[index, default: ""] += delta?["partial_json"] as? String ?? ""
+                    case "citations_delta":
+                        if let citation = delta?["citation"] {
+                            let earlier = blocks[index]?["citations"] as? [Any] ?? []
+                            blocks[index]?["citations"] = earlier + [citation]
+                        }
+                    default: break
+                    }
+                case "message_delta":
+                    stop = delta?["stop_reason"] as? String ?? stop
+                    if let container = delta?["container"] as? [String: Any] { body["container"] = container["id"] }
+                default: break
+                }
+            }
+            if stop == "refusal" { throw AIError(message: "\(engine.title) declined this request. Try rewording it.") }
+            guard stop == "pause_turn" else { return text }
+            for (index, input) in inputs where !input.isEmpty {
+                blocks[index]?["input"] = try? JSONSerialization.jsonObject(with: Data(input.utf8))
+            }
+            messages.append(["role": "assistant", "content": blocks.sorted { $0.key < $1.key }.map(\.value)])
+        }
+        throw AIError(message: "\(engine.title) was still searching the web after several rounds. Try a narrower request.")
+    }
+
+    private static func sendOther(
+        _ payload: AIPayload, web: Bool, system: String?, engine: AIEngine, model: String,
+        onText: (@MainActor @Sendable (String) -> Void)?
+    ) async throws -> String {
+        let base = AIKeys.baseURL(for: engine)
+        func dataURL(_ file: AIPayload.File) -> String { "data:\(file.type);base64,\(file.data.base64EncodedString())" }
+        var text = ""
+        func add(_ piece: String?) async {
+            guard let piece, !piece.isEmpty else { return }
+            text += piece
+            await onText?(piece)
+        }
+
+        if web, engine == .google {
+            var body: [String: Any] = [
+                "contents": [["role": "user", "parts": payload.images.map {
+                    ["inlineData": ["mimeType": $0.type, "data": $0.data.base64EncodedString()]] as [String: Any]
+                } + [["text": payload.prompt]]]],
+                "tools": [["google_search": [String: Any]()], ["url_context": [String: Any]()]],
+            ]
+            if let system { body["systemInstruction"] = ["parts": [["text": system]]] }
+            let url = base.replacing("/openai", with: "") + "/models/\(model):streamGenerateContent?alt=sse"
+            try await stream(url, body, engine: engine, headers: ["x-goog-api-key": AIKeys.key(for: engine) ?? ""]) { json in
+                let content = (json["candidates"] as? [[String: Any]])?.first?["content"] as? [String: Any]
+                for part in content?["parts"] as? [[String: Any]] ?? [] where part["thought"] as? Bool != true {
+                    await add(part["text"] as? String)
+                }
+            }
+        } else if web {
+            let tools = engine == .openrouter ? ["openrouter:web_search", "openrouter:web_fetch"] : ["web_search"]
+            var body: [String: Any] = [
+                "model": model, "stream": true, "tools": tools.map { ["type": $0] },
+                "input": [["type": "message", "role": "user", "content": payload.images.map {
+                    ["type": "input_image", "detail": "auto", "image_url": dataURL($0)]
+                } + [["type": "input_text", "text": payload.prompt]]]],
+            ]
+            if let system { body["instructions"] = system }
+            try await stream(base + "/responses", body, engine: engine) { json in
+                switch json["type"] as? String {
+                case "response.output_text.delta": await add(json["delta"] as? String)
+                case "response.output_item.added":
+                    if let type = (json["item"] as? [String: Any])?["type"] as? String, type.contains("web") {
+                        text = ""
+                        await onText?("\n› web\n")
+                    }
+                case "error": throw AIError(message: "\(engine.title): \(json["message"] as? String ?? "the reply stopped with an error.")")
+                default: break
+                }
+            }
+        } else {
+            var messages: [[String: Any]] = []
+            if let system { messages.append(["role": "system", "content": system]) }
+            let parts: [[String: Any]] = payload.images.map { ["type": "image_url", "image_url": ["url": dataURL($0)]] }
+                + [["type": "text", "text": payload.prompt]]
+            // Plain text stays a plain string, which every server understands.
+            messages.append(["role": "user", "content": payload.images.isEmpty ? payload.prompt : parts])
+            try await stream(base + "/chat/completions", ["model": model, "stream": true, "messages": messages], engine: engine) { json in
+                let choice = (json["choices"] as? [[String: Any]])?.first
+                await add((choice?["delta"] as? [String: Any])?["content"] as? String)
+            }
         }
         return text
     }

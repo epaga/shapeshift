@@ -27,6 +27,7 @@ final class ForgeJob: Identifiable {
 
     let id = UUID()
     let prompt: String
+    let attachments: [AIAttachment]
     let target: Target
     let engine: AIEngine
     let started = Date.now
@@ -39,8 +40,9 @@ final class ForgeJob: Identifiable {
     @ObservationIgnored var previousSource: String?
     @ObservationIgnored var task: Task<Void, Never>?
 
-    init(prompt: String, target: Target, engine: AIEngine) {
+    init(prompt: String, attachments: [AIAttachment], target: Target, engine: AIEngine) {
         self.prompt = prompt
+        self.attachments = attachments
         self.target = target
         self.engine = engine
     }
@@ -62,14 +64,14 @@ final class Forge {
     func dismiss(_ job: ForgeJob) { jobs.removeAll { $0 === job } }
 
     @discardableResult
-    func start(_ prompt: String, target: ForgeJob.Target, engine: AIEngine = .current) -> ForgeJob? {
+    func start(_ prompt: String, attachments: [AIAttachment] = [], target: ForgeJob.Target, engine: AIEngine = .current) -> ForgeJob? {
         let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return nil }
         if target != .newTool {
             guard !jobs.contains(where: { $0.target == target && $0.stage.isRunning }) else { return nil }
             jobs.removeAll { $0.target == target }
         }
-        let job = ForgeJob(prompt: prompt, target: target, engine: engine)
+        let job = ForgeJob(prompt: prompt, attachments: attachments, target: target, engine: engine)
         jobs.insert(job, at: 0)
         job.task = Task {
             do {
@@ -117,7 +119,7 @@ final class Forge {
 
         for attempt in 1...Self.attempts {
             job.tail = ""
-            let reply = try await AI.run(request, system: guide, engine: job.engine) { job.receive($0) }
+            let reply = try await AI.run(request, system: guide, attachments: job.attachments, engine: job.engine) { job.receive($0) }
             if attempt == 1 { job.summary = Reply.summary(reply) }
 
             let source: String
@@ -187,7 +189,7 @@ final class Forge {
             """
             for attempt in 1...Self.attempts {
                 job.tail = ""
-                job.summary = try await AI.run(request, engine: job.engine, editing: Compiler.home.path) { job.receive($0) }
+                job.summary = try await AI.run(request, attachments: job.attachments, engine: job.engine, editing: Compiler.home.path) { job.receive($0) }
                 try Task.checkCancellation()
                 job.stage = .compiling
                 let build = await AppBuild.build()

@@ -47,6 +47,8 @@ Shell.quote(value)                                            // quote a value i
 // Whichever AI the user connected in Settings (a subscription, an API key or a local model)
 let answer = try await AI.ask("Summarize: \(text)", system: "Be brief.") { piece in reply += piece }  // closure optional, streams
 
+let answer = try await AI.ask("What is this?", attachments: [try await AIAttachment.load(fileURL)])  // images, PDFs, documents, text files; also .load(image: data)
+
 Clipboard.copy(text); Clipboard.text                          // String?
 
 // Views
@@ -65,12 +67,13 @@ ToolIcon("star.fill", tint: .yellow, size: 32)
 - **Never block the main thread.** Use `Shell`, `AI` or `URLSession` with `await`. Put heavy computation in a `nonisolated` function called from `Task.detached`. Debounce expensive live work with `.task(id:)` and a short `Task.sleep`.
 - **Never crash.** The tool runs inside the app. No `!`, `try!`, `fatalError`, unchecked indices, or `Dictionary(uniqueKeysWithValues:)` on data that may repeat. Give `ForEach` stable, unique ids. Show errors in the interface.
 - **Be careful with the user's things.** Never overwrite or delete without a clear button press, and prefer the Trash. Confirm anything that cannot be undone.
+- **Permissions.** Camera, microphone, speech recognition, location, contacts, calendars, reminders, photos, Bluetooth, system audio and controlling other apps all work: the app declares them, and macOS asks the user. Request access with the framework's own API when the user starts something that needs it, not on launch, and when it is denied say so and point to System Settings → Privacy & Security. Anything that needs an Apple entitlement (HomeKit, HealthKit, Siri, WeatherKit, iCloud) does not work.
 - **Look.** The app already shows the tool's name, icon and summary, so do not repeat them. Pad the outer edge by 20. Use system fonts, semantic styles (`.secondary`, `.tertiary`) and the inherited tint instead of fixed colors. It has to work in light and dark, and at any window size from 520×400 up. One clear primary action at most. Short, plain labels.
 - Handle the empty, loading and error states.
 
 ## Replying
 
-When you are asked through the app, reply with text only; you have no tools.
+When you are asked through the app, reply with text only; you cannot read or change files. The user's attached files are in the message. If you can search the web, do it only when the request depends on something current or on an API you are not sure about, and still end with the complete reply described below.
 
 Start with one short sentence for the user that says what the tool does or what you changed. Then:
 

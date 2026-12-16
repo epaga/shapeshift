@@ -9,7 +9,8 @@ struct ForgeScreen: View {
     @AppStorage("forgeDraft") private var prompt = ""
     @State private var toolchainMissing = false
     @State private var reshaping = false
-    @FocusState private var focused: Bool
+    @State private var focused = false
+    @State private var attachments = Attachments()
     @State private var ideaScroll = ScrollPosition()
     @State private var ideaOffset: CGFloat = 0
     @State private var ideaMaxOffset: CGFloat = 0
@@ -146,12 +147,9 @@ struct ForgeScreen: View {
 
     private var promptBox: some View {
         VStack(alignment: .leading, spacing: 14) {
-            TextField(reshaping ? "Add a menu bar icon that lists my tools…" : "A tool that…", text: $prompt, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.title3)
-                .lineLimit(3...10)
-                .focused($focused)
-                .onSubmit(send)
+            PromptField(placeholder: reshaping ? "Add a menu bar icon that lists my tools…" : "A tool that…", text: $prompt,
+                        focused: $focused, attachments: attachments, size: 15, lines: 3...10, onSubmit: send)
+            AttachmentStrip(attachments: attachments)
             HStack(spacing: 10) {
                 Picker("Target", selection: $reshaping.animation(.snappy(duration: 0.2))) {
                     Text("New tool").tag(false)
@@ -161,8 +159,9 @@ struct ForgeScreen: View {
                 .labelsHidden()
                 .fixedSize()
                 Spacer()
+                AttachButton(attachments: attachments)
                 EnginePicker()
-                SendButton(enabled: !prompt.isEmpty && !ai.available.isEmpty, action: send)
+                SendButton(enabled: !prompt.isEmpty && !ai.available.isEmpty && attachments.loading == 0, action: send)
             }
             if reshaping, !AIEngine.current.canEditFiles || ai.available.isEmpty {
                 Label("Changing ShapeShift itself needs Claude or ChatGPT (Codex). Connect one in Settings.", systemImage: "info.circle")
@@ -172,6 +171,7 @@ struct ForgeScreen: View {
         }
         .padding(18)
         .glassEffect(.regular, in: .rect(cornerRadius: 26))
+        .dropDestination(for: URL.self) { urls, _ in attachments.add(urls); return true }
         .tint(.purple)
     }
 
@@ -230,7 +230,11 @@ struct ForgeScreen: View {
     }
 
     private func send() {
-        if forge.start(prompt, target: reshaping ? .app : .newTool) != nil { prompt = "" }
+        guard attachments.loading == 0 else { return }
+        if forge.start(prompt, attachments: attachments.items, target: reshaping ? .app : .newTool) != nil {
+            prompt = ""
+            attachments.clear()
+        }
     }
 }
 
@@ -287,6 +291,10 @@ private struct JobCard: View {
     var body: some View {
         Card {
             Text(job.prompt).font(.headline).lineLimit(3)
+            if !job.attachments.isEmpty {
+                Label(job.attachments.map(\.name).joined(separator: ", "), systemImage: "paperclip")
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
             JobStatus(job: job)
         }
     }
@@ -378,7 +386,7 @@ struct JobStatus: View {
             if case .failed = job.stage {
                 Button("Retry") {
                     forge.dismiss(job)
-                    forge.start(job.prompt, target: job.target)
+                    forge.start(job.prompt, attachments: job.attachments, target: job.target)
                 }
             }
             Button("Dismiss", systemImage: "xmark") { forge.dismiss(job) }

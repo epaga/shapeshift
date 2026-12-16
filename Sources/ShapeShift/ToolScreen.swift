@@ -102,7 +102,8 @@ private struct ShapeBar: View {
     @Environment(FocusRequests.self) private var focus
     let tool: ToolEntry
     @State private var prompt = ""
-    @FocusState private var focused: Bool
+    @State private var focused = false
+    @State private var attachments = Attachments()
 
     var body: some View {
         let job = forge.job(for: tool.id)
@@ -111,23 +112,27 @@ private struct ShapeBar: View {
             if let job {
                 JobStatus(job: job).padding(.horizontal, 16).padding(.top, 12)
             }
+            if !attachments.items.isEmpty || attachments.loading > 0 || attachments.problem != nil {
+                VStack(alignment: .leading, spacing: 6) { AttachmentStrip(attachments: attachments) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+            }
             HStack(spacing: 10) {
                 Image(systemName: "sparkles").foregroundStyle(.tint)
-                TextField("Change anything about \(tool.info.name)…", text: $prompt, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...5)
-                    .focused($focused)
-                    .onSubmit(send)
-                    .onExitCommand { focused = false }
+                PromptField(placeholder: "Change anything about \(tool.info.name)…", text: $prompt,
+                            focused: $focused, attachments: attachments, lines: 1...5, onSubmit: send)
                 if prompt.isEmpty, !focused { Text("⌘E").font(.caption).foregroundStyle(.tertiary) }
+                AttachButton(attachments: attachments)
                 EnginePicker()
-                SendButton(enabled: !prompt.isEmpty && !running, action: send)
+                SendButton(enabled: !prompt.isEmpty && !running && attachments.loading == 0, action: send)
             }
             .padding(.leading, 16)
             .padding(.trailing, 8)
             .padding(.vertical, 8)
         }
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
+        .dropDestination(for: URL.self) { urls, _ in attachments.add(urls); return true }
         .tint(tool.info.tint.color)
         .frame(maxWidth: 680)
         .padding(.horizontal, 20)
@@ -137,6 +142,10 @@ private struct ShapeBar: View {
     }
 
     private func send() {
-        if forge.start(prompt, target: .tool(tool.id)) != nil { prompt = "" }
+        guard attachments.loading == 0 else { return }
+        if forge.start(prompt, attachments: attachments.items, target: .tool(tool.id)) != nil {
+            prompt = ""
+            attachments.clear()
+        }
     }
 }

@@ -5,7 +5,7 @@
 #
 # Where the app goes: the folder named in .app-folder (the installer puts ~/Applications there), else build/.
 # Your tools are kept in ~/ShapeShift/Tools, outside this folder; SHAPESHIFT_TOOLS picks another folder.
-# SHAPESHIFT_BUNDLE_ID changes the bundle identifier; SHAPESHIFT_SIGN signs with a real identity.
+# SHAPESHIFT_BUNDLE_ID changes the bundle identifier; SHAPESHIFT_SIGN picks another signing identity, see scripts/sign.sh.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -58,6 +58,47 @@ if [[ ! -f "$OBJ/AppIcon.icns" || scripts/icon.swift -nt "$OBJ/AppIcon.icns" ]];
 fi
 cp "$OBJ/AppIcon.icns" "$STAGE/Contents/Resources/"
 
+# Tools run inside the app, so macOS looks here for the reason it shows when a tool first asks for something private.
+# Without a reason it refuses, or ends the app. HomeKit, Siri and Health are missing: they need a paid Apple entitlement.
+PRIVACY=$(while read -r KEY REASON; do
+  echo "<key>NS${KEY}UsageDescription</key><string>One of your ShapeShift tools wants to $REASON.</string>"
+done <<'KEYS'
+Camera use the camera
+Microphone use the microphone
+AudioCapture record the sound your Mac plays
+SpeechRecognition turn speech into text
+Location know where you are
+LocationWhenInUse know where you are
+LocationAlways know where you are
+LocationAlwaysAndWhenInUse know where you are
+Contacts see and change your contacts
+Calendars see and change your calendars
+CalendarsFullAccess see and change your calendars
+CalendarsWriteOnlyAccess add events to your calendar
+Reminders see and change your reminders
+RemindersFullAccess see and change your reminders
+PhotoLibrary see and change your photos
+PhotoLibraryAdd add to your photos
+AppleMusic use Apple Music and your media library
+BluetoothAlways use Bluetooth
+BluetoothPeripheral use Bluetooth
+LocalNetwork find and talk to devices on your network
+AppleEvents control other apps
+SystemAdministration change system settings
+DesktopFolder use files on your Desktop
+DocumentsFolder use files in your Documents folder
+DownloadsFolder use files in your Downloads folder
+NetworkVolumes use files on a network drive
+RemovableVolumes use files on an external drive
+FileProviderDomain use files in your cloud storage
+FileProviderPresence see when you use files in your cloud storage
+AppData use data from other apps
+AppBundles update or delete other apps
+Motion use motion data, for example from your AirPods
+FaceID confirm that it is you
+KEYS
+)
+
 cat > "$STAGE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -73,12 +114,12 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST
 <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSSupportsAutomaticTermination</key><false/>
+$PRIVACY
 <key>ShapeShiftHome</key><string>$HOME_DIR</string>
 <key>ShapeShiftTools</key><string>${SHAPESHIFT_TOOLS:-}</string>
 </dict></plist>
 PLIST
-# Ad hoc signing needs no certificate. SHAPESHIFT_SIGN="Apple Development" keeps system permissions across rebuilds.
-codesign --force --deep --sign "${SHAPESHIFT_SIGN:--}" "$STAGE" 2>/dev/null
+scripts/sign.sh "$STAGE"
 
 rm -rf build/previous && mkdir -p build/previous
 if [[ -d "$APP_DIR/ShapeShift.app" ]]; then mv "$APP_DIR/ShapeShift.app" build/previous/; fi

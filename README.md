@@ -16,6 +16,9 @@ Each tool is a real, native Mac app screen, not a web page. ShapeShift writes it
 
 ---
 
+> [!WARNING]
+> **ShapeShift is powerful, so be careful what you make and run with it.** Tools are real programs written by an AI, and they can do anything you can do on your Mac, including deleting files and running commands. Please read [Be careful](#be-careful) first.
+
 ## Install
 
 You need a Mac with **macOS 26 (Tahoe) or later**. You do **not** need any programming experience, and usually not Xcode either (the installer tells you if you do).
@@ -72,6 +75,9 @@ You can connect several at once. The menu next to the send button picks which on
 
 - **Make a tool:** press ⌘N, describe what you want, and press Return. Or click one of the ideas.
 - **Change a tool:** open it and type in the bar at the bottom (⌘E), for example “add a dark background option”. The change shows up while you watch.
+- **Write more than one line:** Shift-Return starts a new line. Return sends.
+- **Attach files:** click the paperclip, or drop or paste images, PDFs, Word documents or text files into the box, for example a sketch of what you want.
+- **Let the AI browse the web:** turn it on in Settings (⌘,). It is off at first. Works with every AI except local models and custom commands.
 - **Undo:** each change has an **Undo** button. Every version that ever ran is under **⋯ → Earlier Versions**.
 - **Change ShapeShift itself:** in the Forge (⌘N), switch from **New tool** to **ShapeShift itself**. It changes the app's own code, rebuilds and restarts. Needs Claude or ChatGPT. **Tool → Undo Last Change to ShapeShift Itself** reverts it.
 
@@ -89,12 +95,18 @@ If a tool crashes, ShapeShift restarts within a second with that tool switched o
 
 ---
 
-## Be careful with tools from strangers
+## Be careful
 
 Tools are real programs, not sandboxed web pages. A tool can do anything you can do on your Mac: read and delete files, run commands, use the internet. That is what makes them useful, and it is also the risk.
 
 - ShapeShift tells the AI to ask before deleting anything and to prefer the Trash, but AI can make mistakes. Look at what a tool does before you trust it with important files.
+- Think before you ask for tools that delete, move or rename files, run commands, change system settings, or send things to other people. Try them on copies first, and keep a backup, for example with Time Machine.
+- Only give a tool passwords, keys or private data if you would trust any other program you just downloaded with them.
+- What you type and attach goes to the AI you picked, unless it is a local model. So does whatever a tool sends to the AI.
+- With web browsing on, the AI also reads pages written by strangers, and a page can try to mislead it. Turn it on when you need it.
 - Only add tool files from people you trust. A tool file is a program.
+
+When a tool first uses something private, such as the camera, your calendar or your Documents folder, macOS asks you. The permission then counts for all of ShapeShift, so for every tool in it. You can take it back in System Settings → Privacy & Security. So that macOS remembers your answer after an update, the first build makes a signing certificate just for your Mac, in `~/ShapeShift/.signing`.
 
 API keys are kept in a file on your Mac that only your user account can read, and each is sent only to its own provider.
 

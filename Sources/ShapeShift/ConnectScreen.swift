@@ -115,9 +115,16 @@ enum TerminalScript {
 struct ConnectScreen: View {
     @Environment(AIStatus.self) private var status
     @AppStorage(AIEngine.customCommandKey) private var customCommand = ""
+    @AppStorage(AI.webAccessKey) private var webAccess = false
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Let the AI browse the web", isOn: $webAccess)
+            } footer: {
+                Text("It can search and read web pages when it makes or changes a tool, and when a tool asks it something. Takes longer, and API providers may charge for searches. Local models and custom commands cannot browse. Tools themselves can always use the internet.")
+            }
+
             Section {
                 SubscriptionRow(name: "Claude", detail: "Uses your Claude Pro or Max plan. Adds Claude Sonnet, Opus and Haiku.",
                                 icon: "sparkle", command: "claude", script: TerminalScript.claude)
